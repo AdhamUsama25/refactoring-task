@@ -13,32 +13,11 @@ const EMPLOY_DISCOUNT_PERCENTAGE = 0.3;
 
 const LOYALTY_PERIOD_IN_YEARS = 5;
 
-const BLACK_FRIDAY_DISCOUNT = 50;
-const WELCOME10_DISCOUNT = 0.1;
-
-const EG_REGULAR_SHIPPING = 40;
-const EG_EXPRESS_SHIPPING = 80;
-const CAIRO_GIZA_SHIPPING_REDUCE = 10;
-
-const GULF_REGULAR_SHIPPING = 150;
-const GULF_EXPRESS_SHIPPING = 250;
-
-const DEFAULT_REGULAR_SHIPPING = 300;
-const DEFAULT_EXPRESS_SHIPPING = 400;
-
-const ELECTRONICS_W = 2;
-const BOOKS_W = 0.5;
-const DEFAULT_W = 1;
-
 const NON_REGULAR_CUSTOMER_NO_SHIPPING_THRESHOLD = 1000;
 
-const EG_TAX = 0.14;
-const SA_TAX = 0.15;
-const AE_TAX = 0.05;
+const GIFT_WRAPPING_PRICE = 25;
 
-const GIFT_WRAPPING_PRICE = 25
-
-const POINTS_FACTOR = 10
+const POINTS_FACTOR = 10;
 
 enum ITEM_CATEGORY {
   ELECTRONICS = "electronics",
@@ -77,6 +56,104 @@ type Invoice = {
 };
 
 type Email = { to: string; subject: string; body: string };
+
+type Shipping = {
+  regular: number;
+  express: number;
+};
+type City = {
+  name: string;
+  shipping: Shipping;
+};
+type Country = {
+  name: string;
+  cities: City[];
+  shipping: Shipping;
+  tax: number;
+};
+
+type Coupon = {
+  code: string;
+  isApplicable: (customer: Customer) => boolean;
+  getDiscountValue: (total: number) => number;
+};
+
+const categoryWMap: Record<ITEM_CATEGORY, number> = {
+  [ITEM_CATEGORY.BOOKS]: 0.5,
+  [ITEM_CATEGORY.ELECTRONICS]: 2,
+  [ITEM_CATEGORY.OTHER]: 1,
+};
+
+const coupons: Coupon[] = [
+  {
+    code: "WELCOME10",
+    isApplicable: (customer: Customer) => {
+      return customer.orders.length === 0;
+    },
+    getDiscountValue: (total) => {
+      return total * 0.1;
+    },
+  },
+  {
+    code: "BLACKFRIDAY",
+    isApplicable: () => new Date().getMonth() == 10,
+    getDiscountValue: () => 50,
+  },
+];
+
+const defaultCountry: Country = {
+  name: "other",
+  tax: 0,
+  shipping: {
+    regular: 300,
+    express: 400,
+  },
+  cities: [],
+};
+
+const countries: Country[] = [
+  {
+    name: "EG",
+    shipping: { regular: 40, express: 80 },
+    tax: 0.14,
+    cities: [
+      {
+        name: "Cairo",
+        shipping: {
+          regular: -10,
+          express: -10,
+        },
+      },
+      {
+        name: "Giza",
+        shipping: {
+          regular: -10,
+          express: -10,
+        },
+      },
+    ],
+  },
+
+  {
+    name: "SA",
+    cities: [],
+    shipping: {
+      regular: 150,
+      express: 250,
+    },
+    tax: 0.15,
+  },
+
+  {
+    name: "AE",
+    cities: [],
+    shipping: {
+      regular: 150,
+      express: 250,
+    },
+    tax: 0.05,
+  },
+];
 
 export class Customer {
   public name: string;
@@ -120,19 +197,17 @@ export class OrderProcessor {
   }
 
   calculateCustomerDiscount(customer: Customer, total: number) {
-    //TODO: move isLoyal customer to a const
+    const isLoyal = this.isLoyalCustomer(customer.joinedYear);
 
     let discount = 0;
     if (customer.type == CUSTOMER_TYPE.REGULAR) {
       if (total > 500) discount = total * REGULAR_DISCOUNT_PERCENTAGE;
     } else if (customer.type == CUSTOMER_TYPE.GOLD) {
       discount = total * GOLD_DISCOUNT_PERCENTAGE;
-      if (this.isLoyalCustomer(customer.joinedYear))
-        discount = discount + total * REGULAR_DISCOUNT_PERCENTAGE;
+      if (isLoyal) discount = discount + total * REGULAR_DISCOUNT_PERCENTAGE;
     } else if (customer.type == CUSTOMER_TYPE.PLATINUM) {
       discount = total * PLATINUM_DISCOUNT_PERCENTAGE;
-      if (this.isLoyalCustomer(customer.joinedYear))
-        discount = discount + total * REGULAR_DISCOUNT_PERCENTAGE;
+      if (isLoyal) discount = discount + total * REGULAR_DISCOUNT_PERCENTAGE;
     } else if (customer.type == CUSTOMER_TYPE.EMPLOYEE) {
       discount = total * EMPLOY_DISCOUNT_PERCENTAGE;
     }
@@ -145,51 +220,37 @@ export class OrderProcessor {
     couponCode: string,
     total: number,
   ) {
-    let couponDiscount = 0;
+    const coupon = coupons.find((c) => c.code === couponCode);
 
-    if (couponCode != null && couponCode != "") {
-      if (couponCode == "WELCOME10" && customer.orders.length == 0) {
-        couponDiscount = couponDiscount + total * WELCOME10_DISCOUNT;
-
-        //Business issue: black friday coupon can be used throw november, not just fridays
-      } else if (couponCode == "BLACKFRIDAY" && new Date().getMonth() == 10) {
-        couponDiscount = couponDiscount + BLACK_FRIDAY_DISCOUNT;
-      } else {
-        this.log.push("Invalid coupon " + couponCode);
-      }
+    if (!coupon?.isApplicable(customer)) {
+      this.log.push("Invalid coupon " + couponCode);
+      return 0;
     }
 
-    return couponDiscount;
+    return coupon.getDiscountValue(total);
   }
 
   calculateShipping(order: Order, total: number) {
     if (!order.customer) return 0;
 
-    let shipping = 0;
-    if (order.customer.country == "EG") {
-      if (order.express) {
-        shipping = EG_EXPRESS_SHIPPING;
-      } else {
-        shipping = EG_REGULAR_SHIPPING;
-      }
-      if (order.customer.city == "Cairo" || order.customer.city == "Giza")
-        shipping = shipping - CAIRO_GIZA_SHIPPING_REDUCE;
-    } else if (
-      order.customer.country == "SA" ||
-      order.customer.country == "AE"
-    ) {
-      if (order.express) shipping = GULF_EXPRESS_SHIPPING;
-      else shipping = GULF_REGULAR_SHIPPING;
-    } else {
-      if (order.express) shipping = DEFAULT_EXPRESS_SHIPPING;
-      else shipping = DEFAULT_REGULAR_SHIPPING;
-    }
+    const shippingType: keyof Shipping = order.express ? "express" : "regular";
+
+    const orderCountry =
+      countries.find(
+        (c) => c.name.toLowerCase() === order.customer?.country.toLowerCase(),
+      ) ?? defaultCountry;
+
+    const orderCity = orderCountry.cities.find(
+      (c) => c.name.toLowerCase() === order.customer?.city.toLowerCase(),
+    );
+
+    let shipping =
+      orderCountry?.shipping?.[shippingType] +
+      (orderCity?.shipping[shippingType] ?? 0);
 
     let w = 0;
     for (const item of order.items) {
-      if (item.category == "electronics") w += ELECTRONICS_W * item.qty;
-      else if (item.category == "books") w += BOOKS_W * item.qty;
-      else w += DEFAULT_W * item.qty;
+      w += categoryWMap[item.category] * item.qty;
     }
     if (w > 10) shipping = shipping + (w - 10) * 5;
 
@@ -203,12 +264,12 @@ export class OrderProcessor {
   }
 
   calculateTax(customer: Customer, total: number) {
-    let tax = 0;
-    if (customer.country == "EG") tax = total * EG_TAX;
-    else if (customer.country == "SA") tax = total * SA_TAX;
-    else if (customer.country == "AE") tax = total * AE_TAX;
+    const orderCountry =
+      countries.find(
+        (c) => c.name.toLowerCase() === customer?.country.toLowerCase(),
+      ) ?? defaultCountry;
 
-    return tax;
+    return total * orderCountry.tax;
   }
 
   calculateTotal(order: Order) {
