@@ -5,13 +5,48 @@
 //  If you think something is a BUG, do NOT silently fix it. Flag it.
 // ============================================================================
 
+//Business issue,platinum customer takes less discount than regular and gold customers
+const REGULAR_DISCOUNT_PERCENTAGE = 0.02;
+const GOLD_DISCOUNT_PERCENTAGE = 0.05;
+const PLATINUM_DISCOUNT_PERCENTAGE = 0.1;
+const EMPLOY_DISCOUNT_PERCENTAGE = 0.3;
+
+const LOYALTY_PERIOD_IN_YEARS = 5;
+
+const BLACK_FRIDAY_DISCOUNT = 50;
+const WELCOME10_DISCOUNT = 0.1;
+
+const EG_REGULAR_SHIPPING = 40;
+const EG_EXPRESS_SHIPPING = 80;
+const CAIRO_GIZA_SHIPPING_REDUCE = 10;
+
+const GULF_REGULAR_SHIPPING = 150;
+const GULF_EXPRESS_SHIPPING = 250;
+
+const DEFAULT_REGULAR_SHIPPING = 300;
+const DEFAULT_EXPRESS_SHIPPING = 400;
+
+const ELECTRONICS_W = 2;
+const BOOKS_W = 0.5;
+const DEFAULT_W = 1;
+
+const NON_REGULAR_CUSTOMER_NO_SHIPPING_THRESHOLD = 1000;
+
+const EG_TAX = 0.14;
+const SA_TAX = 0.15;
+const AE_TAX = 0.05;
+
+const GIFT_WRAPPING_PRICE = 25
+
+const POINTS_FACTOR = 10
+
 enum ITEM_CATEGORY {
   ELECTRONICS = "electronics",
   BOOKS = "books",
   OTHER = "other",
 }
 
-enum CUSTOMAR_TYPE {
+enum CUSTOMER_TYPE {
   REGULAR = "regular",
   GOLD = "gold",
   PLATINUM = "platinum",
@@ -27,7 +62,7 @@ type Item = {
 };
 
 type Order = {
-  customer: Customer | null; // Flag: custumer shouldn't be null
+  customer: Customer | null; // Flag: customer shouldn't be null
   items: Item[];
   couponCode: string;
   express: boolean;
@@ -45,7 +80,7 @@ type Email = { to: string; subject: string; body: string };
 
 export class Customer {
   public name: string;
-  public type: CUSTOMAR_TYPE;
+  public type: CUSTOMER_TYPE;
   public email: string;
   public street: string;
   public city: string;
@@ -55,22 +90,22 @@ export class Customer {
   public orders: any[] = [];
   public points: number = 0;
 
-  constructor(customar: Customer) {
-    this.name = customar.name;
-    this.type = customar.type;
-    this.email = customar.email;
-    this.street = customar.street;
-    this.city = customar.city;
-    this.country = customar.country;
-    this.zip = customar.zip;
-    this.joinedYear = customar.joinedYear;
+  constructor(customer: Customer) {
+    this.name = customer.name;
+    this.type = customer.type;
+    this.email = customer.email;
+    this.street = customer.street;
+    this.city = customer.city;
+    this.country = customer.country;
+    this.zip = customer.zip;
+    this.joinedYear = customer.joinedYear;
   }
 }
 
 export class OrderProcessor {
   public log: string[] = [];
 
-  caclulateItemsTotal(orderItems: Item[]) {
+  calculateItemsTotal(orderItems: Item[]) {
     let total = 0;
     for (const i of orderItems) {
       total = total + i.price * i.qty;
@@ -79,86 +114,99 @@ export class OrderProcessor {
     return total;
   }
 
-  calculateCustomerDiscount(customer: Customer, total: number) {
-    let d = 0;
-    if (customer.type == "regular") {
-      if (total > 500) d = total * 0.02;
-    } else if (customer.type == "gold") {
-      d = total * 0.05;
-      if (new Date().getFullYear() - customer.joinedYear > 5)
-        d = d + total * 0.02;
-    } else if (customer.type == "platinum") {
-      d = total * 0.1;
-      if (new Date().getFullYear() - customer.joinedYear > 5)
-        d = d + total * 0.02;
-    } else if (customer.type == "employee") {
-      d = total * 0.3;
-    }
-
-    return d;
+  //TODO: move to customer class
+  isLoyalCustomer(joinedYear: number) {
+    return new Date().getFullYear() - joinedYear > LOYALTY_PERIOD_IN_YEARS;
   }
 
-  calculateCopounDiscount(
+  calculateCustomerDiscount(customer: Customer, total: number) {
+    //TODO: move isLoyal customer to a const
+
+    let discount = 0;
+    if (customer.type == CUSTOMER_TYPE.REGULAR) {
+      if (total > 500) discount = total * REGULAR_DISCOUNT_PERCENTAGE;
+    } else if (customer.type == CUSTOMER_TYPE.GOLD) {
+      discount = total * GOLD_DISCOUNT_PERCENTAGE;
+      if (this.isLoyalCustomer(customer.joinedYear))
+        discount = discount + total * REGULAR_DISCOUNT_PERCENTAGE;
+    } else if (customer.type == CUSTOMER_TYPE.PLATINUM) {
+      discount = total * PLATINUM_DISCOUNT_PERCENTAGE;
+      if (this.isLoyalCustomer(customer.joinedYear))
+        discount = discount + total * REGULAR_DISCOUNT_PERCENTAGE;
+    } else if (customer.type == CUSTOMER_TYPE.EMPLOYEE) {
+      discount = total * EMPLOY_DISCOUNT_PERCENTAGE;
+    }
+
+    return discount;
+  }
+
+  calculateCouponDiscount(
     customer: Customer,
     couponCode: string,
     total: number,
   ) {
-    let c = 0;
+    let couponDiscount = 0;
 
     if (couponCode != null && couponCode != "") {
       if (couponCode == "WELCOME10" && customer.orders.length == 0) {
-        c = c + total * 0.1;
+        couponDiscount = couponDiscount + total * WELCOME10_DISCOUNT;
+
+        //Business issue: black friday coupon can be used throw november, not just fridays
       } else if (couponCode == "BLACKFRIDAY" && new Date().getMonth() == 10) {
-        c = c + 50;
+        couponDiscount = couponDiscount + BLACK_FRIDAY_DISCOUNT;
       } else {
         this.log.push("Invalid coupon " + couponCode);
       }
     }
 
-    return c;
+    return couponDiscount;
   }
 
   calculateShipping(order: Order, total: number) {
     if (!order.customer) return 0;
 
-    let s = 0;
+    let shipping = 0;
     if (order.customer.country == "EG") {
       if (order.express) {
-        s = 80;
+        shipping = EG_EXPRESS_SHIPPING;
       } else {
-        s = 40;
+        shipping = EG_REGULAR_SHIPPING;
       }
       if (order.customer.city == "Cairo" || order.customer.city == "Giza")
-        s = s - 10;
+        shipping = shipping - CAIRO_GIZA_SHIPPING_REDUCE;
     } else if (
       order.customer.country == "SA" ||
       order.customer.country == "AE"
     ) {
-      if (order.express) s = 250;
-      else s = 150;
+      if (order.express) shipping = GULF_EXPRESS_SHIPPING;
+      else shipping = GULF_REGULAR_SHIPPING;
     } else {
-      if (order.express) s = 400;
-      else s = 300;
+      if (order.express) shipping = DEFAULT_EXPRESS_SHIPPING;
+      else shipping = DEFAULT_REGULAR_SHIPPING;
     }
 
     let w = 0;
-    for (const i of order.items) {
-      if (i.category == "electronics") w += 2 * i.qty;
-      else if (i.category == "books") w += 0.5 * i.qty;
-      else w += 1 * i.qty;
+    for (const item of order.items) {
+      if (item.category == "electronics") w += ELECTRONICS_W * item.qty;
+      else if (item.category == "books") w += BOOKS_W * item.qty;
+      else w += DEFAULT_W * item.qty;
     }
-    if (w > 10) s = s + (w - 10) * 5;
+    if (w > 10) shipping = shipping + (w - 10) * 5;
 
-    if (total > 1000 && order.customer.type != "regular") s = 0;
+    if (
+      total > NON_REGULAR_CUSTOMER_NO_SHIPPING_THRESHOLD &&
+      order.customer.type != "regular"
+    )
+      shipping = 0;
 
-    return s;
+    return shipping;
   }
 
   calculateTax(customer: Customer, total: number) {
     let tax = 0;
-    if (customer.country == "EG") tax = total * 0.14;
-    else if (customer.country == "SA") tax = total * 0.15;
-    else if (customer.country == "AE") tax = total * 0.05;
+    if (customer.country == "EG") tax = total * EG_TAX;
+    else if (customer.country == "SA") tax = total * SA_TAX;
+    else if (customer.country == "AE") tax = total * AE_TAX;
 
     return tax;
   }
@@ -166,12 +214,12 @@ export class OrderProcessor {
   calculateTotal(order: Order) {
     if (order.customer === null) return 0;
 
-    let total = this.caclulateItemsTotal(order.items);
+    let total = this.calculateItemsTotal(order.items);
 
-    //calculate total discount customer + copoun
+    //calculate total discount (customer + coupon)
     let totalDiscount =
       this.calculateCustomerDiscount(order.customer, total) +
-      this.calculateCopounDiscount(order.customer, order.couponCode, total);
+      this.calculateCouponDiscount(order.customer, order.couponCode, total);
 
     total = total - totalDiscount;
 
@@ -179,7 +227,7 @@ export class OrderProcessor {
     total = total + this.calculateShipping(order, total);
 
     if (order.giftWrap) {
-      total = total + 25;
+      total = total + GIFT_WRAPPING_PRICE;
     }
 
     // tax
@@ -191,7 +239,7 @@ export class OrderProcessor {
   // TODO: should be a method in Customer class
   // TODO: Refactor calculation
   addOrderPoints(customer: Customer, total: number) {
-    customer.points = customer.points + Math.floor(total / 10);
+    customer.points = customer.points + Math.floor(total / POINTS_FACTOR);
     if (customer.type == "employee") customer.points = 0; // employees don't earn points
   }
 
