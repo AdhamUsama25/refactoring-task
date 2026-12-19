@@ -27,7 +27,7 @@ type Item = {
 };
 
 type Order = {
-  customer: Customer | null;
+  customer: Customer | null; // Flag: custumer shouldn't be null
   items: Item[];
   couponCode: string;
   express: boolean;
@@ -70,103 +70,146 @@ export class Customer {
 export class OrderProcessor {
   public log: string[] = [];
 
+  caclulateItemsTotal(orderItems: Item[]) {
+    let total = 0;
+    for (const i of orderItems) {
+      total = total + i.price * i.qty;
+    }
+
+    return total;
+  }
+
+  calculateCustomerDiscount(customer: Customer, total: number) {
+    let d = 0;
+    if (customer.type == "regular") {
+      if (total > 500) d = total * 0.02;
+    } else if (customer.type == "gold") {
+      d = total * 0.05;
+      if (new Date().getFullYear() - customer.joinedYear > 5)
+        d = d + total * 0.02;
+    } else if (customer.type == "platinum") {
+      d = total * 0.1;
+      if (new Date().getFullYear() - customer.joinedYear > 5)
+        d = d + total * 0.02;
+    } else if (customer.type == "employee") {
+      d = total * 0.3;
+    }
+
+    return d;
+  }
+
+  calculateCopounDiscount(
+    customer: Customer,
+    couponCode: string,
+    total: number,
+  ) {
+    let c = 0;
+
+    if (couponCode != null && couponCode != "") {
+      if (couponCode == "WELCOME10" && customer.orders.length == 0) {
+        c = c + total * 0.1;
+      } else if (couponCode == "BLACKFRIDAY" && new Date().getMonth() == 10) {
+        c = c + 50;
+      } else {
+        this.log.push("Invalid coupon " + couponCode);
+      }
+    }
+
+    return c;
+  }
+
+  calculateShipping(order: Order, total: number) {
+    if (!order.customer) return 0;
+
+    let s = 0;
+    if (order.customer.country == "EG") {
+      if (order.express) {
+        s = 80;
+      } else {
+        s = 40;
+      }
+      if (order.customer.city == "Cairo" || order.customer.city == "Giza")
+        s = s - 10;
+    } else if (
+      order.customer.country == "SA" ||
+      order.customer.country == "AE"
+    ) {
+      if (order.express) s = 250;
+      else s = 150;
+    } else {
+      if (order.express) s = 400;
+      else s = 300;
+    }
+
+    let w = 0;
+    for (const i of order.items) {
+      if (i.category == "electronics") w += 2 * i.qty;
+      else if (i.category == "books") w += 0.5 * i.qty;
+      else w += 1 * i.qty;
+    }
+    if (w > 10) s = s + (w - 10) * 5;
+
+    if (total > 1000 && order.customer.type != "regular") s = 0;
+
+    return s;
+  }
+
+  calculateTax(customer: Customer, total: number) {
+    let tax = 0;
+    if (customer.country == "EG") tax = total * 0.14;
+    else if (customer.country == "SA") tax = total * 0.15;
+    else if (customer.country == "AE") tax = total * 0.05;
+
+    return tax;
+  }
+
+  calculateTotal(order: Order) {
+    if (order.customer === null) return 0;
+
+    let total = this.caclulateItemsTotal(order.items);
+
+    //calculate total discount customer + copoun
+    let totalDiscount =
+      this.calculateCustomerDiscount(order.customer, total) +
+      this.calculateCopounDiscount(order.customer, order.couponCode, total);
+
+    total = total - totalDiscount;
+
+    // shipping
+    total = total + this.calculateShipping(order, total);
+
+    if (order.giftWrap) {
+      total = total + 25;
+    }
+
+    // tax
+    total = total + this.calculateTax(order.customer, total);
+
+    return Math.round(total * 100) / 100;
+  }
+
+  // TODO: should be a method in Customer class
+  // TODO: Refactor calculation
+  addOrderPoints(customer: Customer, total: number) {
+    customer.points = customer.points + Math.floor(total / 10);
+    if (customer.type == "employee") customer.points = 0; // employees don't earn points
+  }
+
   process(order: Order): number {
     if (order.customer != null) {
       if (order.items.length > 0) {
-        let total = 0;
-        for (const i of order.items) {
-          total = total + i.price * i.qty;
-        }
+        const total = this.calculateTotal(order);
 
-        // discount
-        let d = 0;
-        if (order.customer.type == "regular") {
-          if (total > 500) d = total * 0.02;
-        } else if (order.customer.type == "gold") {
-          d = total * 0.05;
-          if (new Date().getFullYear() - order.customer.joinedYear > 5)
-            d = d + total * 0.02;
-        } else if (order.customer.type == "platinum") {
-          d = total * 0.1;
-          if (new Date().getFullYear() - order.customer.joinedYear > 5)
-            d = d + total * 0.02;
-        } else if (order.customer.type == "employee") {
-          d = total * 0.3;
-        }
-
-        // coupon
-        if (order.couponCode != null && order.couponCode != "") {
-          if (
-            order.couponCode == "WELCOME10" &&
-            order.customer.orders.length == 0
-          ) {
-            d = d + total * 0.1;
-          } else if (
-            order.couponCode == "BLACKFRIDAY" &&
-            new Date().getMonth() == 10
-          ) {
-            d = d + 50;
-          } else {
-            this.log.push("Invalid coupon " + order.couponCode);
-          }
-        }
-
-        total = total - d;
-
-        // shipping
-        let s = 0;
-        if (order.customer.country == "EG") {
-          if (order.express) {
-            s = 80;
-          } else {
-            s = 40;
-          }
-          if (order.customer.city == "Cairo" || order.customer.city == "Giza")
-            s = s - 10;
-        } else if (
-          order.customer.country == "SA" ||
-          order.customer.country == "AE"
-        ) {
-          if (order.express) s = 250;
-          else s = 150;
-        } else {
-          if (order.express) s = 400;
-          else s = 300;
-        }
-
-        let w = 0;
-        for (const i of order.items) {
-          if (i.category == "electronics") w += 2 * i.qty;
-          else if (i.category == "books") w += 0.5 * i.qty;
-          else w += 1 * i.qty;
-        }
-        if (w > 10) s = s + (w - 10) * 5;
-
-        if (total > 1000 && order.customer.type != "regular") s = 0;
-
-        if (order.giftWrap) {
-          total = total + 25;
-        }
-        total = total + s;
-
-        // tax
-        let tax = 0;
-        if (order.customer.country == "EG") tax = total * 0.14;
-        else if (order.customer.country == "SA") tax = total * 0.15;
-        else if (order.customer.country == "AE") tax = total * 0.05;
-        total = total + tax;
-
-        total = Math.round(total * 100) / 100;
-
+        // TODO: should be a method in customer class
         if (!order.isTest) {
           order.customer.orders.push({
             items: order.items,
             total: total,
             date: new Date(),
           });
-          order.customer.points =
-            order.customer.points + Math.floor(total / 10);
-          if (order.customer.type == "employee") order.customer.points = 0; // employees don't earn points
+
+          this.addOrderPoints(order.customer, total);
+
           this.sendEmail({
             to: order.customer.email,
             subject: "Order confirmed",
@@ -184,6 +227,7 @@ export class OrderProcessor {
               ", " +
               order.customer.country,
           });
+
           this.log.push(
             "Order processed for " + order.customer.email + " total=" + total,
           );
