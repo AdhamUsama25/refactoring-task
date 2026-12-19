@@ -5,17 +5,30 @@
 //  If you think something is a BUG, do NOT silently fix it. Flag it.
 // ============================================================================
 
+enum ITEM_CATEGORY {
+  ELECTRONICS = "electronics",
+  BOOKS = "books",
+  OTHER = "other",
+}
+
+enum CUSTOMAR_TYPE {
+  REGULAR = "regular",
+  GOLD = "gold",
+  PLATINUM = "platinum",
+  EMPLOYEE = "employee",
+}
+
 type Item = {
   sku: string;
   name: string;
   price: number;
   qty: number;
-  category: string; // "electronics" | "books" | "other"
+  category: ITEM_CATEGORY;
 };
 
 export class Customer {
   public name: string;
-  public type: string; // "regular" | "gold" | "platinum" | "employee"
+  public type: CUSTOMAR_TYPE;
   public email: string;
   public street: string;
   public city: string;
@@ -27,13 +40,13 @@ export class Customer {
 
   constructor(
     name: string,
-    type: string,
+    type: CUSTOMAR_TYPE,
     email: string,
     street: string,
     city: string,
     country: string,
     zip: string,
-    joinedYear: number
+    joinedYear: number,
   ) {
     this.name = name;
     this.type = type;
@@ -55,7 +68,7 @@ export class OrderProcessor {
     couponCode: string,
     express: boolean,
     giftWrap: boolean,
-    isTest: boolean
+    isTest: boolean,
   ): number {
     if (customer != null) {
       if (items.length > 0) {
@@ -70,10 +83,12 @@ export class OrderProcessor {
           if (total > 500) d = total * 0.02;
         } else if (customer.type == "gold") {
           d = total * 0.05;
-          if (new Date().getFullYear() - customer.joinedYear > 5) d = d + total * 0.02;
+          if (new Date().getFullYear() - customer.joinedYear > 5)
+            d = d + total * 0.02;
         } else if (customer.type == "platinum") {
           d = total * 0.1;
-          if (new Date().getFullYear() - customer.joinedYear > 5) d = d + total * 0.02;
+          if (new Date().getFullYear() - customer.joinedYear > 5)
+            d = d + total * 0.02;
         } else if (customer.type == "employee") {
           d = total * 0.3;
         }
@@ -82,7 +97,10 @@ export class OrderProcessor {
         if (couponCode != null && couponCode != "") {
           if (couponCode == "WELCOME10" && customer.orders.length == 0) {
             d = d + total * 0.1;
-          } else if (couponCode == "BLACKFRIDAY" && new Date().getMonth() == 10) {
+          } else if (
+            couponCode == "BLACKFRIDAY" &&
+            new Date().getMonth() == 10
+          ) {
             d = d + 50;
           } else {
             this.log.push("Invalid coupon " + couponCode);
@@ -133,16 +151,32 @@ export class OrderProcessor {
         total = Math.round(total * 100) / 100;
 
         if (!isTest) {
-          customer.orders.push({ items: items, total: total, date: new Date() });
+          customer.orders.push({
+            items: items,
+            total: total,
+            date: new Date(),
+          });
           customer.points = customer.points + Math.floor(total / 10);
           if (customer.type == "employee") customer.points = 0; // employees don't earn points
           this.sendEmail(
             customer.email,
             "Order confirmed",
-            "Hi " + customer.name + ", your total is " + total + " EGP. Shipping to " +
-              customer.street + ", " + customer.city + ", " + customer.zip + ", " + customer.country
+            "Hi " +
+              customer.name +
+              ", your total is " +
+              total +
+              " EGP. Shipping to " +
+              customer.street +
+              ", " +
+              customer.city +
+              ", " +
+              customer.zip +
+              ", " +
+              customer.country,
           );
-          this.log.push("Order processed for " + customer.email + " total=" + total);
+          this.log.push(
+            "Order processed for " + customer.email + " total=" + total,
+          );
         }
 
         return total;
@@ -159,7 +193,15 @@ export class OrderProcessor {
   printInvoice(customer: Customer, items: Item[], total: number): string {
     let out = "INVOICE\n";
     out += customer.name + "\n";
-    out += customer.street + ", " + customer.city + ", " + customer.zip + ", " + customer.country + "\n";
+    out +=
+      customer.street +
+      ", " +
+      customer.city +
+      ", " +
+      customer.zip +
+      ", " +
+      customer.country +
+      "\n";
     out += "----------------\n";
     let sub = 0;
     for (const i of items) {
