@@ -26,6 +26,23 @@ type Item = {
   category: ITEM_CATEGORY;
 };
 
+type Order = {
+  customer: Customer | null;
+  items: Item[];
+  couponCode: string;
+  express: boolean;
+  giftWrap: boolean;
+  isTest: boolean;
+};
+
+type Invoice = {
+  customer: Customer;
+  items: Item[];
+  total: number;
+};
+
+type Email = { to: string; subject: string; body: string };
+
 export class Customer {
   public name: string;
   public type: CUSTOMAR_TYPE;
@@ -38,72 +55,59 @@ export class Customer {
   public orders: any[] = [];
   public points: number = 0;
 
-  constructor(
-    name: string,
-    type: CUSTOMAR_TYPE,
-    email: string,
-    street: string,
-    city: string,
-    country: string,
-    zip: string,
-    joinedYear: number,
-  ) {
-    this.name = name;
-    this.type = type;
-    this.email = email;
-    this.street = street;
-    this.city = city;
-    this.country = country;
-    this.zip = zip;
-    this.joinedYear = joinedYear;
+  constructor(customar: Customer) {
+    this.name = customar.name;
+    this.type = customar.type;
+    this.email = customar.email;
+    this.street = customar.street;
+    this.city = customar.city;
+    this.country = customar.country;
+    this.zip = customar.zip;
+    this.joinedYear = customar.joinedYear;
   }
 }
 
 export class OrderProcessor {
   public log: string[] = [];
 
-  process(
-    customer: Customer | null,
-    items: Item[],
-    couponCode: string,
-    express: boolean,
-    giftWrap: boolean,
-    isTest: boolean,
-  ): number {
-    if (customer != null) {
-      if (items.length > 0) {
+  process(order: Order): number {
+    if (order.customer != null) {
+      if (order.items.length > 0) {
         let total = 0;
-        for (const i of items) {
+        for (const i of order.items) {
           total = total + i.price * i.qty;
         }
 
         // discount
         let d = 0;
-        if (customer.type == "regular") {
+        if (order.customer.type == "regular") {
           if (total > 500) d = total * 0.02;
-        } else if (customer.type == "gold") {
+        } else if (order.customer.type == "gold") {
           d = total * 0.05;
-          if (new Date().getFullYear() - customer.joinedYear > 5)
+          if (new Date().getFullYear() - order.customer.joinedYear > 5)
             d = d + total * 0.02;
-        } else if (customer.type == "platinum") {
+        } else if (order.customer.type == "platinum") {
           d = total * 0.1;
-          if (new Date().getFullYear() - customer.joinedYear > 5)
+          if (new Date().getFullYear() - order.customer.joinedYear > 5)
             d = d + total * 0.02;
-        } else if (customer.type == "employee") {
+        } else if (order.customer.type == "employee") {
           d = total * 0.3;
         }
 
         // coupon
-        if (couponCode != null && couponCode != "") {
-          if (couponCode == "WELCOME10" && customer.orders.length == 0) {
+        if (order.couponCode != null && order.couponCode != "") {
+          if (
+            order.couponCode == "WELCOME10" &&
+            order.customer.orders.length == 0
+          ) {
             d = d + total * 0.1;
           } else if (
-            couponCode == "BLACKFRIDAY" &&
+            order.couponCode == "BLACKFRIDAY" &&
             new Date().getMonth() == 10
           ) {
             d = d + 50;
           } else {
-            this.log.push("Invalid coupon " + couponCode);
+            this.log.push("Invalid coupon " + order.couponCode);
           }
         }
 
@@ -111,71 +115,77 @@ export class OrderProcessor {
 
         // shipping
         let s = 0;
-        if (customer.country == "EG") {
-          if (express) {
+        if (order.customer.country == "EG") {
+          if (order.express) {
             s = 80;
           } else {
             s = 40;
           }
-          if (customer.city == "Cairo" || customer.city == "Giza") s = s - 10;
-        } else if (customer.country == "SA" || customer.country == "AE") {
-          if (express) s = 250;
+          if (order.customer.city == "Cairo" || order.customer.city == "Giza")
+            s = s - 10;
+        } else if (
+          order.customer.country == "SA" ||
+          order.customer.country == "AE"
+        ) {
+          if (order.express) s = 250;
           else s = 150;
         } else {
-          if (express) s = 400;
+          if (order.express) s = 400;
           else s = 300;
         }
 
         let w = 0;
-        for (const i of items) {
+        for (const i of order.items) {
           if (i.category == "electronics") w += 2 * i.qty;
           else if (i.category == "books") w += 0.5 * i.qty;
           else w += 1 * i.qty;
         }
         if (w > 10) s = s + (w - 10) * 5;
 
-        if (total > 1000 && customer.type != "regular") s = 0;
+        if (total > 1000 && order.customer.type != "regular") s = 0;
 
-        if (giftWrap) {
+        if (order.giftWrap) {
           total = total + 25;
         }
         total = total + s;
 
         // tax
         let tax = 0;
-        if (customer.country == "EG") tax = total * 0.14;
-        else if (customer.country == "SA") tax = total * 0.15;
-        else if (customer.country == "AE") tax = total * 0.05;
+        if (order.customer.country == "EG") tax = total * 0.14;
+        else if (order.customer.country == "SA") tax = total * 0.15;
+        else if (order.customer.country == "AE") tax = total * 0.05;
         total = total + tax;
 
         total = Math.round(total * 100) / 100;
 
-        if (!isTest) {
-          customer.orders.push({
-            items: items,
+        if (!order.isTest) {
+          order.customer.orders.push({
+            items: order.items,
             total: total,
             date: new Date(),
           });
-          customer.points = customer.points + Math.floor(total / 10);
-          if (customer.type == "employee") customer.points = 0; // employees don't earn points
-          this.sendEmail(
-            customer.email,
-            "Order confirmed",
-            "Hi " +
-              customer.name +
+          order.customer.points =
+            order.customer.points + Math.floor(total / 10);
+          if (order.customer.type == "employee") order.customer.points = 0; // employees don't earn points
+          this.sendEmail({
+            to: order.customer.email,
+            subject: "Order confirmed",
+            body:
+              "Hi " +
+              order.customer.name +
               ", your total is " +
               total +
               " EGP. Shipping to " +
-              customer.street +
+              order.customer.street +
               ", " +
-              customer.city +
+              order.customer.city +
               ", " +
-              customer.zip +
+              order.customer.zip +
               ", " +
-              customer.country,
-          );
+              order.customer.country,
+          });
           this.log.push(
-            "Order processed for " + customer.email + " total=" + total,
+            "Order processed for " + order.customer.email + " total=" + total,
           );
         }
 
@@ -190,35 +200,42 @@ export class OrderProcessor {
     }
   }
 
-  printInvoice(customer: Customer, items: Item[], total: number): string {
+  printInvoice(invoice: Invoice): string {
     let out = "INVOICE\n";
-    out += customer.name + "\n";
+    out += invoice.customer.name + "\n";
     out +=
-      customer.street +
+      invoice.customer.street +
       ", " +
-      customer.city +
+      invoice.customer.city +
       ", " +
-      customer.zip +
+      invoice.customer.zip +
       ", " +
-      customer.country +
+      invoice.customer.country +
       "\n";
     out += "----------------\n";
     let sub = 0;
-    for (const i of items) {
+    for (const i of invoice.items) {
       out += i.name + " x" + i.qty + " = " + i.price * i.qty + "\n";
       sub = sub + i.price * i.qty;
     }
     out += "Subtotal: " + sub + "\n";
     let tax = 0;
-    if (customer.country == "EG") tax = 14;
-    else if (customer.country == "SA") tax = 15;
-    else if (customer.country == "AE") tax = 5;
+    if (invoice.customer.country == "EG") tax = 14;
+    else if (invoice.customer.country == "SA") tax = 15;
+    else if (invoice.customer.country == "AE") tax = 5;
     out += "VAT: " + tax + "%\n";
-    out += "TOTAL: " + total + " EGP\n";
+    out += "TOTAL: " + invoice.total + " EGP\n";
     return out;
   }
 
-  sendEmail(to: string, subject: string, body: string): void {
-    console.log("EMAIL to=" + to + " subject=" + subject + " body=" + body);
+  sendEmail(email: Email): void {
+    console.log(
+      "EMAIL to=" +
+        email.to +
+        " subject=" +
+        email.subject +
+        " body=" +
+        email.body,
+    );
   }
 }
