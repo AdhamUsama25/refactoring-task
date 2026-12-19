@@ -55,7 +55,7 @@ type Invoice = {
   total: number;
 };
 
-type Email = { to: string; subject: string; body: string };
+type Email = { subject: string; body: string };
 
 type Shipping = {
   regular: number;
@@ -88,7 +88,7 @@ const coupons: Coupon[] = [
   {
     code: "WELCOME10",
     isApplicable: (customer: Customer) => {
-      return customer.orders.length === 0;
+      return customer.getOrdersCount() === 0;
     },
     getDiscountValue: (total) => {
       return total * 0.1;
@@ -164,8 +164,8 @@ export class Customer {
   public country: string;
   public zip: string;
   public joinedYear: number;
-  public orders: any[] = [];
-  public points: number = 0;
+  private orders: any[] = [];
+  private points: number = 0;
 
   constructor(customer: Customer) {
     this.name = customer.name;
@@ -177,11 +177,96 @@ export class Customer {
     this.zip = customer.zip;
     this.joinedYear = customer.joinedYear;
   }
+
+  getOrdersCount() {
+    return this.orders.length;
+  }
+
+  isLoyalCustomer() {
+    return (
+      [CUSTOMER_TYPE.GOLD, CUSTOMER_TYPE.PLATINUM].includes(this.type) &&
+      new Date().getFullYear() - this.joinedYear > LOYALTY_PERIOD_IN_YEARS
+    );
+  }
+
+  addOrder(order: { items: Item[]; total: number }) {
+    this.orders.push({
+      items: order.items,
+      total: order.total,
+      date: new Date(),
+    });
+  }
+
+  addPoints(points: number) {
+    if (this.type === CUSTOMER_TYPE.EMPLOYEE) return;
+    this.points += points;
+  }
+
+  sendEmail(email: Email): void {
+    console.log(
+      "EMAIL to=" +
+        this.email +
+        " subject=" +
+        email.subject +
+        " body=" +
+        email.body,
+    );
+  }
 }
 
-export class OrderProcessor {
-  public log: string[] = [];
+class Log {
+  private logs: string[];
 
+  constructor(logs: string[]) {
+    this.logs = logs;
+  }
+
+  addLog(log: string) {
+    this.logs.push(log);
+  }
+  getLogs() {
+    return this.logs;
+  }
+}
+
+class InvoicePrinter {
+  private invoice: Invoice;
+  constructor(invoice: Invoice) {
+    this.invoice = invoice;
+  }
+
+  printInvoice(): string {
+    let out = "INVOICE\n";
+    out += this.invoice.customer.name + "\n";
+    out +=
+      this.invoice.customer.street +
+      ", " +
+      this.invoice.customer.city +
+      ", " +
+      this.invoice.customer.zip +
+      ", " +
+      this.invoice.customer.country +
+      "\n";
+    out += "----------------\n";
+    let sub = 0;
+    for (const i of this.invoice.items) {
+      out += i.name + " x" + i.qty + " = " + i.price * i.qty + "\n";
+      sub = sub + i.price * i.qty;
+    }
+    out += "Subtotal: " + sub + "\n";
+    let tax = 0;
+    if (this.invoice.customer.country == "EG") tax = 14;
+    else if (this.invoice.customer.country == "SA") tax = 15;
+    else if (this.invoice.customer.country == "AE") tax = 5;
+    out += "VAT: " + tax + "%\n";
+    out += "TOTAL: " + this.invoice.total + " EGP\n";
+    return out;
+  }
+}
+
+const logs = new Log([]);
+
+export class OrderProcessor {
   calculateItemsTotal(orderItems: Item[]) {
     let total = 0;
     for (const i of orderItems) {
@@ -191,13 +276,8 @@ export class OrderProcessor {
     return total;
   }
 
-  //TODO: move to customer class
-  isLoyalCustomer(joinedYear: number) {
-    return new Date().getFullYear() - joinedYear > LOYALTY_PERIOD_IN_YEARS;
-  }
-
   calculateCustomerDiscount(customer: Customer, total: number) {
-    const isLoyal = this.isLoyalCustomer(customer.joinedYear);
+    const isLoyal = customer.isLoyalCustomer();
 
     let discount = 0;
     if (customer.type == CUSTOMER_TYPE.REGULAR) {
@@ -223,7 +303,7 @@ export class OrderProcessor {
     const coupon = coupons.find((c) => c.code === couponCode);
 
     if (!coupon?.isApplicable(customer)) {
-      this.log.push("Invalid coupon " + couponCode);
+      logs.addLog("Invalid coupon " + couponCode);
       return 0;
     }
 
@@ -297,11 +377,8 @@ export class OrderProcessor {
     return Math.round(total * 100) / 100;
   }
 
-  // TODO: should be a method in Customer class
-  // TODO: Refactor calculation
-  addOrderPoints(customer: Customer, total: number) {
-    customer.points = customer.points + Math.floor(total / POINTS_FACTOR);
-    if (customer.type == "employee") customer.points = 0; // employees don't earn points
+  calculateOrderPoints(total: number) {
+    return Math.floor(total / POINTS_FACTOR);
   }
 
   process(order: Order): number {
@@ -309,18 +386,17 @@ export class OrderProcessor {
       if (order.items.length > 0) {
         const total = this.calculateTotal(order);
 
-        // TODO: should be a method in customer class
         if (!order.isTest) {
-          order.customer.orders.push({
+          order.customer.addOrder({
             items: order.items,
             total: total,
-            date: new Date(),
           });
 
-          this.addOrderPoints(order.customer, total);
+          const orderPoints = this.calculateOrderPoints(total);
 
-          this.sendEmail({
-            to: order.customer.email,
+          order.customer.addPoints(orderPoints);
+
+          order.customer.sendEmail({
             subject: "Order confirmed",
             body:
               "Hi " +
@@ -337,58 +413,19 @@ export class OrderProcessor {
               order.customer.country,
           });
 
-          this.log.push(
+          logs.addLog(
             "Order processed for " + order.customer.email + " total=" + total,
           );
         }
 
         return total;
       } else {
-        this.log.push("No items");
+        logs.addLog("No items");
         return -1;
       }
     } else {
-      this.log.push("No customer");
+      logs.addLog("No customer");
       return -2;
     }
-  }
-
-  printInvoice(invoice: Invoice): string {
-    let out = "INVOICE\n";
-    out += invoice.customer.name + "\n";
-    out +=
-      invoice.customer.street +
-      ", " +
-      invoice.customer.city +
-      ", " +
-      invoice.customer.zip +
-      ", " +
-      invoice.customer.country +
-      "\n";
-    out += "----------------\n";
-    let sub = 0;
-    for (const i of invoice.items) {
-      out += i.name + " x" + i.qty + " = " + i.price * i.qty + "\n";
-      sub = sub + i.price * i.qty;
-    }
-    out += "Subtotal: " + sub + "\n";
-    let tax = 0;
-    if (invoice.customer.country == "EG") tax = 14;
-    else if (invoice.customer.country == "SA") tax = 15;
-    else if (invoice.customer.country == "AE") tax = 5;
-    out += "VAT: " + tax + "%\n";
-    out += "TOTAL: " + invoice.total + " EGP\n";
-    return out;
-  }
-
-  sendEmail(email: Email): void {
-    console.log(
-      "EMAIL to=" +
-        email.to +
-        " subject=" +
-        email.subject +
-        " body=" +
-        email.body,
-    );
   }
 }
