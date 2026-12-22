@@ -216,6 +216,8 @@ class Log {
   }
 }
 
+
+// Don't know whither to remove this as dead code, or use it and change behavior 
 class InvoicePrinter {
   private invoice: Invoice;
   constructor(invoice: Invoice) {
