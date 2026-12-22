@@ -32,6 +32,12 @@ enum CUSTOMER_TYPE {
   EMPLOYEE = "employee",
 }
 
+enum ORDER_STATUS {
+  CREATED,
+  UNDER_PROCESS,
+  PROCESSED
+}
+
 type Item = {
   sku: string;
   name: string;
@@ -40,14 +46,6 @@ type Item = {
   category: ITEM_CATEGORY;
 };
 
-type Order = {
-  customer: Customer | null; // Flag: customer shouldn't be null
-  items: Item[];
-  couponCode: string;
-  express: boolean;
-  giftWrap: boolean;
-  isTest: boolean;
-};
 
 type Invoice = {
   customer: Customer;
@@ -55,7 +53,7 @@ type Invoice = {
   total: number;
 };
 
-type Email = { subject: string; body: string };
+type Email = { to: string; subject: string; body: string };
 
 type Shipping = {
   regular: number;
@@ -201,17 +199,6 @@ export class Customer {
     if (this.type === CUSTOMER_TYPE.EMPLOYEE) return;
     this.points += points;
   }
-
-  sendEmail(email: Email): void {
-    console.log(
-      "EMAIL to=" +
-        this.email +
-        " subject=" +
-        email.subject +
-        " body=" +
-        email.body,
-    );
-  }
 }
 
 class Log {
@@ -264,19 +251,75 @@ class InvoicePrinter {
   }
 }
 
-const logs = new Log([]);
+class Order {
 
-export class OrderProcessor {
-  calculateItemsTotal(orderItems: Item[]) {
+
+  private customer: Customer
+  private items: Item[];
+  private couponCode: string;
+  private express: boolean;
+  private giftWrap: boolean;
+  private isTest: boolean;
+  private total: number;
+  private status: ORDER_STATUS
+
+  constructor(order: Order) {
+
+    if (!order.customer) {
+      logs.addLog("No Customer")
+      throw new Error("No Customer")
+    }
+
+    this.customer = order.customer
+    this.items = order.items
+    this.couponCode = order.couponCode
+    this.express = order.express
+    this.giftWrap = order.giftWrap
+    this.isTest = order.isTest
+    this.total = 0
+    this.status = ORDER_STATUS.CREATED
+  }
+
+  calculateItemsTotal() {
     let total = 0;
-    for (const i of orderItems) {
+    for (const i of this.items) {
       total = total + i.price * i.qty;
     }
 
     return total;
   }
 
-  calculateCustomerDiscount(customer: Customer, total: number) {
+  getCustomer() { return this.customer }
+  isExpress() { return this.express }
+  getItems() { return this.items }
+  getTotal() { return this.total }
+  getCouponCode() { return this.couponCode }
+  isGiftWrap() { return this.giftWrap }
+  checkIsTest() { return this.isTest }
+
+  setTotal(total: number) {
+    if (total < 0) throw new Error("Order total can't be negative");
+    this.setTotal(total)
+  }
+
+  setStatus(status: ORDER_STATUS) {
+    this.status = status
+  }
+}
+
+const logs = new Log([]);
+
+class DiscountsManager {
+
+  private order: Order;
+
+  constructor(order: Order) {
+    this.order = order
+  }
+
+  calculateCustomerDiscount(total: number) {
+    const customer = this.order.getCustomer()
+
     const isLoyal = customer.isLoyalCustomer();
 
     let discount = 0;
@@ -296,13 +339,14 @@ export class OrderProcessor {
   }
 
   calculateCouponDiscount(
-    customer: Customer,
-    couponCode: string,
     total: number,
   ) {
-    const coupon = coupons.find((c) => c.code === couponCode);
 
-    if (!coupon?.isApplicable(customer)) {
+    const couponCode = this.order.getCouponCode()
+
+    const coupon = coupons.find((c) => c.code === this.order.getCouponCode());
+
+    if (!coupon?.isApplicable(this.order.getCustomer())) {
       logs.addLog("Invalid coupon " + couponCode);
       return 0;
     }
@@ -310,18 +354,28 @@ export class OrderProcessor {
     return coupon.getDiscountValue(total);
   }
 
-  calculateShipping(order: Order, total: number) {
-    if (!order.customer) return 0;
+  getTotalDiscount(total: number) {
+    return this.calculateCustomerDiscount(total) + this.calculateCouponDiscount(total)
+  }
+}
 
-    const shippingType: keyof Shipping = order.express ? "express" : "regular";
+class ShippingManager {
+  private order: Order
+
+  constructor(order: Order) {
+    this.order = order
+  }
+
+  calculateShipping(total: number) {
+    const shippingType: keyof Shipping = this.order.isExpress() ? "express" : "regular";
 
     const orderCountry =
       countries.find(
-        (c) => c.name.toLowerCase() === order.customer?.country.toLowerCase(),
+        (c) => c.name.toLowerCase() === this.order.getCustomer()?.country.toLowerCase(),
       ) ?? defaultCountry;
 
     const orderCity = orderCountry.cities.find(
-      (c) => c.name.toLowerCase() === order.customer?.city.toLowerCase(),
+      (c) => c.name.toLowerCase() === this.order.getCustomer()?.city.toLowerCase(),
     );
 
     let shipping =
@@ -329,103 +383,159 @@ export class OrderProcessor {
       (orderCity?.shipping[shippingType] ?? 0);
 
     let w = 0;
-    for (const item of order.items) {
+    for (const item of this.order.getItems()) {
       w += categoryWMap[item.category] * item.qty;
     }
     if (w > 10) shipping = shipping + (w - 10) * 5;
 
     if (
       total > NON_REGULAR_CUSTOMER_NO_SHIPPING_THRESHOLD &&
-      order.customer.type != "regular"
+      this.order.getCustomer().type != "regular"
     )
       shipping = 0;
 
     return shipping;
   }
+}
 
-  calculateTax(customer: Customer, total: number) {
-    const orderCountry =
+
+class TaxManager {
+  private country: Country
+
+  constructor(countryName: string) {
+    this.country =
       countries.find(
-        (c) => c.name.toLowerCase() === customer?.country.toLowerCase(),
+        (c) => c.name.toLowerCase() === countryName.toLowerCase(),
       ) ?? defaultCountry;
-
-    return total * orderCountry.tax;
   }
 
-  calculateTotal(order: Order) {
-    if (order.customer === null) return 0;
+  calculateTax(total: number) {
+    return total * this.country.tax;
+  }
+}
 
-    let total = this.calculateItemsTotal(order.items);
+class PointsManager {
 
-    //calculate total discount (customer + coupon)
-    let totalDiscount =
-      this.calculateCustomerDiscount(order.customer, total) +
-      this.calculateCouponDiscount(order.customer, order.couponCode, total);
+  private order: Order
 
-    total = total - totalDiscount;
+  constructor(order: Order) {
+    this.order = order
+  }
 
-    // shipping
-    total = total + this.calculateShipping(order, total);
 
-    if (order.giftWrap) {
+  calculateOrderPoints() {
+    return Math.floor(this.order.getTotal() / POINTS_FACTOR);
+  }
+
+  addOrderPointsToCustomer() {
+    const customer = this.order.getCustomer()
+
+    if (customer.type !== CUSTOMER_TYPE.EMPLOYEE) {
+      this.order.getCustomer().addPoints(this.calculateOrderPoints());
+    }
+  }
+
+}
+
+class EmailManager {
+
+  sendEmail(email: Email): void {
+    console.log(
+      "EMAIL to=" +
+      email.to +
+      " subject=" +
+      email.subject +
+      " body=" +
+      email.body,
+    );
+  }
+
+}
+
+export class OrderProcessor {
+
+  private order: Order
+
+  constructor(order: Order) {
+
+    if (order.getItems().length === 0) {
+      logs.addLog("No Items")
+      throw new Error("No Items")
+    }
+
+    this.order = order
+  }
+
+  calculateOrderTotal() {
+
+    let total = this.order.calculateItemsTotal()
+
+    total = total -  new DiscountsManager(this.order).getTotalDiscount(total);
+
+    total = total + new ShippingManager(this.order).calculateShipping(total);
+
+    if (this.order.isGiftWrap()) {
       total = total + GIFT_WRAPPING_PRICE;
     }
 
-    // tax
-    total = total + this.calculateTax(order.customer, total);
+    total = total + new TaxManager(this.order.getCustomer().country).calculateTax(total);
 
-    return Math.round(total * 100) / 100;
+    total = Math.round(total * 100) / 100;
+
+    this.order.setTotal(total)
+
+    return total
   }
 
-  calculateOrderPoints(total: number) {
-    return Math.floor(total / POINTS_FACTOR);
-  }
 
-  process(order: Order): number {
-    if (order.customer != null) {
-      if (order.items.length > 0) {
-        const total = this.calculateTotal(order);
+  addOrderToCustomer() {
+    if (!this.order.checkIsTest()) {
 
-        if (!order.isTest) {
-          order.customer.addOrder({
-            items: order.items,
-            total: total,
-          });
+      const customer = this.order.getCustomer()
 
-          const orderPoints = this.calculateOrderPoints(total);
+      customer.addOrder({
+        items: this.order.getItems(),
+        total: this.order.getTotal(),
+      });
 
-          order.customer.addPoints(orderPoints);
+      new PointsManager(this.order).addOrderPointsToCustomer()
 
-          order.customer.sendEmail({
-            subject: "Order confirmed",
-            body:
-              "Hi " +
-              order.customer.name +
-              ", your total is " +
-              total +
-              " EGP. Shipping to " +
-              order.customer.street +
-              ", " +
-              order.customer.city +
-              ", " +
-              order.customer.zip +
-              ", " +
-              order.customer.country,
-          });
-
-          logs.addLog(
-            "Order processed for " + order.customer.email + " total=" + total,
-          );
-        }
-
-        return total;
-      } else {
-        logs.addLog("No items");
-        return -1;
-      }
-    } else {
-      logs.addLog("No customer");
-      return -2;
+      new EmailManager().sendEmail({
+        to: customer.email,
+        subject: "Order confirmed",
+        body:
+          "Hi " +
+          customer.name +
+          ", your total is " +
+          this.order.getTotal() +
+          " EGP. Shipping to " +
+          customer.street +
+          ", " +
+          customer.city +
+          ", " +
+          customer.zip +
+          ", " +
+          customer.country,
+      });
     }
   }
+
+
+
+  process(): number {
+    this.order.setStatus(ORDER_STATUS.UNDER_PROCESS)
+
+    const total = this.calculateOrderTotal();
+    this.addOrderToCustomer()
+
+    this.order.setStatus(ORDER_STATUS.PROCESSED)
+
+    logs.addLog(
+      "Order processed for " + this.order.getCustomer().email + " total=" + total,
+    );
+
+    return total
+  }
+
 }
+
